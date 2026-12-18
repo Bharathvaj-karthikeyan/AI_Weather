@@ -28,7 +28,24 @@ from weather_logic import (
     load_and_validate_csv,
 )
 
-SAMPLE_CSV_PATH = Path(__file__).resolve().parent / "data" / "weather_daily.csv"
+BASE_DIR = Path(__file__).resolve().parent
+
+
+def resolve_sample_csv_path(base_dir: Path = BASE_DIR) -> Path:
+    """Resolve bundled weather_daily.csv relative to app.py, independent of cwd."""
+    candidates = [
+        base_dir / "data" / "weather_daily.csv",
+        base_dir / "weather_daily.csv",
+        base_dir / "4-Mini-Project" / "AI-49-Weather-Farm-Advisory" / "data" / "weather_daily.csv",
+        base_dir / "AI_WEATHER_PROJECT" / "data" / "weather_daily.csv",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return candidates[0]
+
+
+SAMPLE_CSV_PATH = resolve_sample_csv_path()
 
 REGIONAL_LANGUAGES = [
     "Tamil",
@@ -202,15 +219,29 @@ def main() -> None:
             type=["csv"],
         )
     with col_sample:
+        sample_available = SAMPLE_CSV_PATH.is_file()
         use_sample = st.checkbox(
             "Use sample dataset",
-            value=(uploaded_file is None and SAMPLE_CSV_PATH.exists()),
+            value=(uploaded_file is None and sample_available),
+            disabled=not sample_available,
             help="Loads data/weather_daily.csv when no custom CSV is uploaded.",
         )
 
-    data_source = uploaded_file if uploaded_file is not None else (SAMPLE_CSV_PATH if use_sample else None)
+    if uploaded_file is not None:
+        data_source = uploaded_file
+    elif use_sample and sample_available:
+        data_source = SAMPLE_CSV_PATH
+    else:
+        data_source = None
+
     if data_source is None:
-        st.info("Please upload a weather CSV file or check **Use sample dataset** to begin.")
+        if not sample_available:
+            st.warning(
+                f"Bundled sample CSV was not found at `{SAMPLE_CSV_PATH}`. "
+                "Please upload a weather CSV file above, or ensure `data/weather_daily.csv` is committed alongside `app.py`."
+            )
+        else:
+            st.info("Please upload a weather CSV file or check **Use sample dataset** to begin.")
         return
 
     df, load_warning = load_and_validate_csv(data_source)

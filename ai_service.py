@@ -118,28 +118,31 @@ def _strip_think_tags(text: str) -> str:
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
-    """Parse a JSON object from LLM text, stripping optional think tags or fences."""
+    """Parse a JSON object from LLM text, stripping optional think tags, fences, or extra text."""
     cleaned = _strip_think_tags(raw_text)
     if not cleaned:
         raise AIServiceError("The AI returned an empty response.")
 
     # Remove optional ```json ... ``` wrapper
-    fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, flags=re.DOTALL)
+    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
     if fence_match:
         cleaned = fence_match.group(1)
-    elif not cleaned.startswith("{"):
-        brace_match = re.search(r"(\{.*\})", cleaned, flags=re.DOTALL)
-        if brace_match:
-            cleaned = brace_match.group(1)
 
-    try:
-        parsed = json.loads(cleaned)
-    except json.JSONDecodeError as exc:
-        raise AIServiceError(f"AI returned invalid JSON output: {exc}") from exc
+    decoder = json.JSONDecoder()
+    last_exc: json.JSONDecodeError | None = None
+    for idx, ch in enumerate(cleaned):
+        if ch != "{":
+            continue
+        try:
+            parsed, _ = decoder.raw_decode(cleaned, idx)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError as exc:
+            last_exc = exc
 
-    if not isinstance(parsed, dict):
-        raise AIServiceError("AI output JSON must be an object.")
-    return parsed
+    if last_exc is not None:
+        raise AIServiceError(f"AI returned invalid JSON output: {last_exc}") from last_exc
+    raise AIServiceError("AI returned invalid JSON output: no JSON object found.")
 
 
 def _call_groq(
@@ -180,6 +183,11 @@ def _call_groq(
         raise
     except Exception as exc:
         msg = str(exc)
+        if "invalid_api_key" in msg or "401" in msg:
+            raise AIServiceError(
+                "Invalid or expired GROQ_API_KEY (401 Unauthorized). "
+                "Please generate a valid key at https://console.groq.com/keys and update .env or Streamlit Secrets."
+            ) from exc
         if "model_permission_blocked_org" in msg:
             raise AIServiceError(
                 f"Model '{model}' is blocked by your Groq organization settings. "
